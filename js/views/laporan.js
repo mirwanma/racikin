@@ -4,6 +4,7 @@ import { esc, rupiah, short, download, todayISO } from "../ui.js";
 import { render } from "../app.js";
 import { icon } from "../icons.js";
 import { head } from "./_shared.js";
+import { ringkasSusut } from "../susut.js";
 import { labaRugi, metodeDefault, bulanTersedia, bulanSebelum, delta, catatan, toCSV, pembanding } from "../laporan.js";
 
 let ym = null;
@@ -106,6 +107,25 @@ function menuCard(r) {
   </section>`;
 }
 
+/** Bahan terbuang & selisih hitung fisik bulan itu (nilai bahan, Kas nggak berubah). */
+function susutCard(s, ym) {
+  const su = ringkasSusut(s, ym + "-01", ym + "-31");
+  if (!su.total) return "";
+  const pct = (n) => n.toFixed(1).replace(".", ",") + "%";
+  return `<section class="card">
+    <h2 class="card-title">Bahan terbuang & susut</h2>
+    <div class="stats3">
+      <div><small>Terbuang</small><b>${short(su.buang)}</b></div>
+      <div><small>Selisih hitung</small><b>${short(su.selisih)}</b></div>
+      <div><small>Dari pemakaian</small><b class="${su.persen > 5 ? "neg" : ""}">${su.pakai ? pct(su.persen) : "–"}</b></div>
+    </div>
+    ${su.perSebab.length ? `<h4>Sebab terbuang</h4><table class="lr-table"><tbody>${su.perSebab.map((x) => `<tr><td>${esc(x.nama)}</td><td class="num">${x.n}×</td><td class="num">${rupiah(x.nilai)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${su.perBahan.length ? `<h4>Bahan paling sering terbuang</h4><table class="lr-table"><tbody>${su.perBahan.slice(0, 5).map((x) => `<tr><td>${esc(x.nama)}</td><td class="num">${esc(String(x.qty).replace(".", ","))} ${esc(x.satuan)}</td><td class="num">${rupiah(x.nilai)}</td></tr>`).join("")}</tbody></table>` : ""}
+    <p class="small muted">${su.selisih ? "Selisih hitung = stok fisik lebih sedikit dari catatan waktu opname, sebabnya belum ketahuan. " : ""}Nilai pakai harga bahan. Uangnya sudah keluar waktu belanja, jadi Kas nggak berubah${s.resep?.length ? ", tapi HPP dari resep belum menghitung bahan yang terbuang" : ""}. Idealnya susut di bawah 3–5%.</p>
+    <a href="#/stok?tab=bahan" class="btn ghost block no-print">Catat bahan terbuang di Stok</a>
+  </section>`;
+}
+
 export const laporan = {
   render(s) {
     const months = bulanTersedia(s);
@@ -143,6 +163,7 @@ export const laporan = {
       ${last6.length > 1 ? `<div class="no-print">${chart(s, last6)}</div>` : ""}
       ${statement(r, s)}
       ${menuCard(r)}
+      ${susutCard(s, ym)}
       <section class="card">
         <h2 class="card-title">Catatan</h2>
         <ul class="lr-notes">${catatan(r, pb)

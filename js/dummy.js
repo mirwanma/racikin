@@ -82,6 +82,19 @@ const BAHAN = [
   ["kresek", "Kantong plastik", "pcs", 100, true, 500],
 ];
 
+// Bahan yang kadang terbuang: [kode]: [[sebab], bagian dari pemakaian hari itu, peluang per hari]
+const BUANG = {
+  tahu: [["basi", "rusak"], 0.2, 0.3],
+  dbawang: [["basi"], 0.4, 0.3],
+  cabai: [["basi"], 0.2, 0.2],
+  jeruk: [["basi", "rusak"], 0.15, 0.12],
+  telur: [["rusak"], 0.12, 0.2],
+  bakso: [["gagal", "salah"], 0.12, 0.2],
+  keju: [["sampel", "salah"], 0.05, 0.1],
+  minyak: [["gagal"], 0.15, 0.05],
+};
+const CATATAN_BUANG = { basi: "Sisa kemarin udah asem", rusak: "Pecah / hancur waktu diangkut", gagal: "Gosong pas digoreng", salah: "Salah bikin pesanan", sampel: "Tester buat pelanggan" };
+
 const KUAH = [["tahu", 3], ["kaldu", 5], ["bput", 3], ["bmer", 3], ["cabai", 3], ["kecap", 10], ["dbawang", 0.05], ["bgoreng", 3], ["mangkok", 1], ["sendok", 1]];
 const TEH = [["teh", 1], ["gula", 20], ["es", 150], ["cup", 1]];
 const plus = (base, extra) => {
@@ -368,6 +381,7 @@ export function buatDataDummy({ today = todayISO(), settings, tim = TIM_CONTOH, 
   const rata = {};
   for (const b of bahan) rata[b.id] = rataSekitar(b.id, H - 1, 6);
   const stokLog = [];
+  const br = rng(5151 + seed); // terpisah dari r supaya pola order & pelanggan nggak berubah
   const transactions = [];
   const utangSupplier = [];
   const kurangDiBelanja = new Set([idB.keju, idB.aren]); // dibiarkan menipis di akhir (biar ada pengingat stok)
@@ -431,6 +445,17 @@ export function buatDataDummy({ today = todayISO(), settings, tim = TIM_CONTOH, 
       if (pakai) {
         stok[b.id] -= pakai;
         stokLog.push({ id: `pos-${tanggal}-${b.id}`, tanggal, bahanId: b.id, delta: -round2(pakai), alasan: "jual", catatan: "Kasir (gabungan harian)" });
+      }
+      // Sesekali ada bahan terbuang (basi, pecah, gagal masak, tester), kira-kira 1–3% dari pemakaian.
+      const bg = BUANG[kodeOf[b.id]];
+      if (bg && pakai && br() < bg[2]) {
+        const mentah = pakai * bg[1] * (0.6 + br() * 0.8);
+        const q = Math.min(Math.floor(stok[b.id] * 100) / 100, b.satuan === "gram" || b.satuan === "ml" ? Math.round(mentah / 10) * 10 : b.satuan === "ikat" ? Math.max(0.5, Math.round(mentah * 2) / 2) : Math.max(1, Math.round(mentah)));
+        if (q > 0) {
+          stok[b.id] -= q;
+          const sebab = bg[0][Math.floor(br() * bg[0].length)];
+          stokLog.push({ id: uid() + "bg", tanggal, bahanId: b.id, delta: -q, alasan: "buang", sebab, catatan: CATATAN_BUANG[sebab] || "", nilai: Math.round(q * hargaPada(b, d)) });
+        }
       }
     }
     if (belanja.tempo.length) {

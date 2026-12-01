@@ -3,6 +3,7 @@
 // Skor = rata-rata pemeriksaan yang punya data (baik 100, waspada 60, bahaya 20); "kosong" & "info" tidak dihitung.
 import { addDays, todayISO } from "./ui.js";
 import { bahanMap, hppOf, menipis, belumDiisi } from "./stok-utils.js";
+import { ringkasSusut } from "./susut.js";
 import { kumpulOpsi, hppOpsiTerjual } from "./varian.js";
 import { activeChannels, saranMarkup, isOnline } from "./online.js";
 import { perluDiajak } from "./loyalty.js";
@@ -195,11 +196,9 @@ export function cekKesehatan(s, today = todayISO()) {
   if ((s.bahan || []).length) {
     const low = menipis(s.bahan);
     const blm = belumDiisi(s.bahan);
-    const log = (s.stokLog || []).filter((l) => dalam(l.tanggal, dari, today));
-    const nilaiB = (l) => Math.abs(Number(l.delta) || 0) * (Number(map[l.bahanId]?.harga) || 0);
-    const pakai = sum(log.filter((l) => l.alasan === "jual" && l.delta < 0), nilaiB);
-    const susut = sum(log.filter((l) => l.alasan === "opname" && l.delta < 0 && !/stok awal/i.test(l.catatan || "")), nilaiB);
-    const susutPct = pakai ? (susut / pakai) * 100 : 0;
+    const su = ringkasSusut(s, dari, today);
+    const { pakai, total: susut, buang } = su;
+    const susutPct = su.persen;
     const status = susutPct > 10 || low.length >= 4 ? "bahaya" : susutPct > 5 || low.length || blm.length ? "waspada" : "baik";
     add({
       id: "stok",
@@ -208,7 +207,7 @@ export function cekKesehatan(s, today = todayISO()) {
       nilai: susutPct > 5 ? `Susut ${pct(susutPct)}` : low.length ? `${low.length} menipis` : blm.length ? `${blm.length} belum diisi` : "Aman",
       detail: [
         low.length ? `Menipis: ${daftar(low.map((b) => b.nama))}.` : "",
-        susutPct >= 1 ? `Selisih hitung fisik ${rp(susut)} (${pct(susutPct)} dari pemakaian ${rp(pakai)}).` : "",
+        susutPct >= 1 ? `Susut ${rp(susut)} (${pct(susutPct)} dari pemakaian ${rp(pakai)})${buang ? `: terbuang ${rp(buang)}${su.perSebab[0] ? `, paling banyak ${su.perSebab[0].nama.toLowerCase()}` : ""}${su.selisih ? `, selisih hitung fisik ${rp(su.selisih)}` : ""}` : ", dari selisih hitung fisik"}.` : "",
         blm.length ? `${blm.length} bahan belum diisi stoknya, jadi nggak ikut dihitung.` : "",
       ]
         .filter(Boolean)

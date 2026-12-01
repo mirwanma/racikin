@@ -1,17 +1,18 @@
 import { icon } from "../icons.js";
 import { store, uid } from "../store.js";
-import { esc, rupiah, todayISO, fmtDate, toast } from "../ui.js";
+import { esc, rupiah, todayISO, fmtDate, toast, addDays } from "../ui.js";
 import { render } from "../app.js";
 import { head } from "./_shared.js";
 import { program, patchStempel, siapTukar } from "../loyalty.js";
-import { markCards, isKasir, isMember, cabangAktif } from "../cloud.js";
+import { markCards, isKasir, isMember, cabangAktif, pelaku } from "../cloud.js";
 import { varianTab } from "./varian.js";
 import { grupMenu } from "../varian.js";
 import { bahanMap, hppOf, bisaDibuat, menipis, belumDiisi, kebutuhan, fmtQty, kemasanOf, teksKemasan, patchKemasan } from "../stok-utils.js";
 import { opsiSatuan, daftarKemasan } from "../satuan.js";
+import { SEBAB, catatBuang, ringkasSusut, labelAlasan } from "../susut.js";
 
 let tab = "menu"; // menu | bahan | varian
-let open = null; // { type: beli|opname|edit|jual, id }
+let open = null; // { type: beli|opname|buang|edit|jual, id }
 
 const isOpen = (type, id) => open && open.type === type && open.id === id;
 const satuanOpts = (cur) => opsiSatuan(cur).map((s) => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("");
@@ -100,6 +101,15 @@ function bahanRow(b) {
         <label class="field"><span>${b.tracked ? "Stok sebenarnya sekarang" : "Stok yang kamu punya sekarang"} (${esc(b.satuan)})</span><input name="stok" type="number" min="0" step="any" value="${b.tracked ? esc(fmtQty(Number(b.stok) || 0).replace(",", ".")) : ""}" placeholder="0" required autofocus></label>
         <div class="row2"><button type="button" class="btn ghost" data-action="close">Batal</button><button class="btn primary">Simpan</button></div>
       </form>`,
+    buang: `<form class="inline-form stack" data-form="buang" data-id="${b.id}">
+        <div class="row2">
+          <label class="field"><span>Jumlah dibuang (${esc(b.satuan)})</span><input name="qty" type="number" min="0" step="any" inputmode="decimal" max="${esc(Number(b.stok) || 0)}" required autofocus></label>
+          <label class="field"><span>Sebabnya</span><select name="sebab">${SEBAB.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
+        </div>
+        <label class="field"><span>Catatan (opsional)</span><input name="catatan" maxlength="120" placeholder="cth: kulkas mati semalam"></label>
+        <p class="small muted">Stok berkurang, Kas nggak berubah. Nilainya masuk ringkasan susut di Laporan.</p>
+        <div class="row2"><button type="button" class="btn ghost" data-action="close">Batal</button><button class="btn danger">Catat terbuang</button></div>
+      </form>`,
     edit: `<form class="inline-form stack" data-form="edit" data-id="${b.id}">
         <label class="field"><span>Nama</span><input name="nama" value="${esc(b.nama)}" required></label>
         <div class="row2">
@@ -112,7 +122,7 @@ function bahanRow(b) {
         <button type="button" class="btn ghost" data-action="close">Batal</button>
       </form>`,
   };
-  const formOpen = ["beli", "opname", "edit"].find((t) => isOpen(t, b.id));
+  const formOpen = ["beli", "opname", "buang", "edit"].find((t) => isOpen(t, b.id));
   return `<div class="bahan ${low ? "low" : ""}">
     <div class="row-between">
       <div><b>${esc(b.nama)}</b>${b.estimasi ? ` <span class="tag sedang" title="Harga dari estimasi AI">estimasi</span>` : ""}
@@ -130,7 +140,8 @@ function bahanRow(b) {
             ${
               b.tracked
                 ? `<button class="btn soft sm" data-action="open" data-type="beli" data-id="${b.id}">+ Beli</button>
-            <button class="btn ghost sm" data-action="open" data-type="opname" data-id="${b.id}">Opname</button>`
+            <button class="btn ghost sm" data-action="open" data-type="opname" data-id="${b.id}">Opname</button>
+            ${Number(b.stok) > 0 ? `<button class="btn ghost sm" data-action="open" data-type="buang" data-id="${b.id}">Buang</button>` : ""}`
                 : `<button class="btn soft sm" data-action="open" data-type="opname" data-id="${b.id}">Isi stok</button>
             <button class="btn ghost sm" data-action="open" data-type="beli" data-id="${b.id}">+ Beli</button>`
             }
@@ -164,9 +175,14 @@ function bahanTab(s) {
   const log = [...s.stokLog].slice(-15).reverse();
   const cepat = isKasir() ? "" : `<a href="#/impor?jenis=bahan" class="lr-link">${icon("spark", 16)}<span><b>Bahan & stok cepat</b><small class="muted">Tulis daftar bahan atau foto nota belanja, sekaligus jadi stok awal</small></span>${icon("chevron", 16)}</a>`;
   const tfLink = !isMember() && cabangAktif() ? `<a href="#/cabang" class="lr-link">${icon("send", 16)}<span><b>Kirim stok ke cabang lain</b><small class="muted">Lagi di ${esc(cabangAktif().nama || "cabang ini")}. Pindahin bahan ke cabang lain, stok dua-duanya ikut tercatat</small></span>${icon("chevron", 16)}</a>` : "";
+  const su = isKasir() ? null : ringkasSusut(s, addDays(todayISO(), -29), todayISO());
+  const susutCard = su && su.n
+    ? `<a href="#/laporan" class="lr-link">${icon("alert", 16)}<span><b>Terbuang 30 hari terakhir ${rupiah(su.buang)}</b><small class="muted">${su.perSebab.slice(0, 3).map((x) => `${esc(x.nama.split(" /")[0])} ${rupiah(x.nilai)}`).join(" · ")}${su.pakai ? ` · ${su.persen.toFixed(1).replace(".", ",")}% dari bahan terpakai` : ""}</small></span>${icon("chevron", 16)}</a>`
+    : "";
   return `
     ${cepat}
     ${tfLink}
+    ${susutCard}
     ${
       kosong.length
         ? `<section class="card info-card">
@@ -203,7 +219,7 @@ function bahanTab(s) {
           ${log
             .map((l) => {
               const b = map[l.bahanId];
-              return `<div class="tx ${l.delta >= 0 ? "masuk" : "keluar"}"><div><b>${esc(b?.nama || "(bahan dihapus)")}</b><p class="muted small">${fmtDate(l.tanggal)} · ${esc(l.alasan)}${l.catatan ? " · " + esc(l.catatan) : ""}</p></div><b>${l.delta >= 0 ? "+" : ""}${fmtQty(l.delta)} ${esc(b?.satuan || "")}</b></div>`;
+              return `<div class="tx ${l.delta >= 0 ? "masuk" : "keluar"}"><div><b>${esc(b?.nama || "(bahan dihapus)")}</b><p class="muted small">${fmtDate(l.tanggal)} · ${esc(labelAlasan(l))}${l.nilai && l.alasan === "buang" ? ` · ${rupiah(l.nilai)}` : ""}${l.catatan ? " · " + esc(l.catatan) : ""}</p></div><b>${l.delta >= 0 ? "+" : ""}${fmtQty(l.delta)} ${esc(b?.satuan || "")}</b></div>`;
             })
             .join("")}</section>`
         : ""
@@ -326,6 +342,20 @@ export const stok = {
       open = null;
       toast(awal ? `Stok ${b.nama} diisi: ${fmtQty(nyata)} ${b.satuan}` : delta ? `Stok disesuaikan (${delta > 0 ? "+" : ""}${fmtQty(delta)} ${b.satuan})` : "Stok sudah pas");
       render();
+    },
+    buang(form) {
+      const fd = new FormData(form);
+      const s = store.get();
+      try {
+        const { bahan, stokLog, log } = catatBuang(s, { bahanId: form.dataset.id, qty: fd.get("qty"), sebab: fd.get("sebab"), catatan: fd.get("catatan"), tanggal: todayISO(), oleh: pelaku() });
+        store.set({ bahan, stokLog });
+        const b = bahan.find((x) => x.id === log.bahanId);
+        open = null;
+        toast(`${b.nama} −${fmtQty(-log.delta)} ${b.satuan} tercatat terbuang${log.nilai ? ` (${rupiah(log.nilai)})` : ""}`);
+        render();
+      } catch (e) {
+        toast(e.message, "err");
+      }
     },
     edit(form) {
       const fd = new FormData(form);
